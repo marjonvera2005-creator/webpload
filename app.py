@@ -2,7 +2,6 @@ import os
 import json
 from flask import Flask, request, render_template, send_from_directory, jsonify
 from werkzeug.utils import secure_filename
-import yt_dlp
 
 app = Flask(__name__)
 app.config['UPLOAD_FOLDER'] = 'uploads'
@@ -55,26 +54,35 @@ def delete(filename):
 
 @app.route('/youtube/info', methods=['POST'])
 def youtube_info():
+    import re, urllib.request, json as _json
     url = request.json.get('url', '').strip()
     if not url:
         return jsonify({'error': 'No URL provided'}), 400
     try:
-        with yt_dlp.YoutubeDL({'quiet': True, 'skip_download': True}) as ydl:
-            info = ydl.extract_info(url, download=False)
-            video_id = info.get('id', '')
-            data = {
-                'id': video_id,
-                'title': info.get('title', 'Unknown'),
-                'channel': info.get('uploader', 'Unknown'),
-                'thumbnail': f'https://img.youtube.com/vi/{video_id}/hqdefault.jpg',
-                'duration': info.get('duration_string', ''),
-                'url': f'https://www.youtube.com/watch?v={video_id}'
-            }
-            links = load_yt_links()
-            if not any(l['id'] == video_id for l in links):
-                links.insert(0, data)
-                save_yt_links(links)
-            return jsonify({'success': True, 'video': data})
+        # Extract video ID
+        match = re.search(r'(?:v=|youtu\.be/|shorts/)([\w-]{11})', url)
+        if not match:
+            return jsonify({'error': 'Invalid YouTube URL'}), 400
+        video_id = match.group(1)
+
+        # Use YouTube oEmbed API — no auth needed
+        oembed_url = f'https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={video_id}&format=json'
+        with urllib.request.urlopen(oembed_url) as r:
+            info = _json.loads(r.read())
+
+        data = {
+            'id': video_id,
+            'title': info.get('title', 'Unknown'),
+            'channel': info.get('author_name', 'Unknown'),
+            'thumbnail': f'https://img.youtube.com/vi/{video_id}/hqdefault.jpg',
+            'duration': '',
+            'url': f'https://www.youtube.com/watch?v={video_id}'
+        }
+        links = load_yt_links()
+        if not any(l['id'] == video_id for l in links):
+            links.insert(0, data)
+            save_yt_links(links)
+        return jsonify({'success': True, 'video': data})
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
